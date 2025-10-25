@@ -1,0 +1,104 @@
+version: '3.8'
+
+services:
+  # PostgreSQL Database
+  postgres:
+    image: postgres:15-alpine
+    container_name: insight-dashboard-db
+    env_file: .env # Path updated to root
+    environment:
+      # Use the OFFICIAL Postgres variables, interpolated
+      POSTGRES_DB: ${DB_NAME}
+      POSTGRES_USER: ${DB_USER}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - insight-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Backend API
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: insight-dashboard-backend
+    env_file: .env # Path updated to root
+    environment:
+      # Use variable interpolation for all secrets/configs
+      NODE_ENV: ${NODE_ENV:-development} # Default to development if not set
+      DATABASE_URL: postgresql://${DB_USER}:${DB_PASSWORD}@postgres:5432/${DB_NAME}
+      DB_HOST: postgres # Use the service name
+      DB_PORT: 5432     # Internal port
+      DB_NAME: ${DB_NAME}
+      DB_USER: ${DB_USER}
+      DB_PASSWORD: ${DB_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET}
+      JWT_EXPIRES_IN: ${JWT_EXPIRES_IN}
+      OPENAI_API_KEY: ${OPENAI_API_KEY}
+      CORS_ORIGIN: ${CORS_ORIGIN}
+      MAX_FILE_SIZE: ${MAX_FILE_SIZE}
+      UPLOAD_PATH: ${UPLOAD_PATH} # Container path
+      PORT: ${PORT}
+    ports:
+      - "${PORT}:${PORT}" # Use variable
+    volumes:
+      - backend_uploads:/app/uploads
+      - ./backend:/app
+      - /app/node_modules # Exclude node_modules
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - insight-network
+    restart: unless-stopped
+    command: sh -c "npm run migrate && npm start"
+
+  # Frontend React App
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: insight-dashboard-frontend
+    env_file: .env # Path updated to root (for PORT variable)
+    environment:
+      # Ensure this points to where the browser needs to reach the backend
+      REACT_APP_API_URL: http://localhost:${PORT}/api # Use PORT variable
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules # Exclude node_modules
+    depends_on:
+      - backend
+    networks:
+      - insight-network
+    restart: unless-stopped
+
+  # Redis for caching (optional)
+  redis:
+    image: redis:7-alpine
+    container_name: insight-dashboard-redis
+    env_file: .env # Path updated to root (if needed)
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    networks:
+      - insight-network
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  backend_uploads:
+  redis_data:
+
+networks:
+  insight-network:
+    driver: bridge
